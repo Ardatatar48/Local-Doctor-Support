@@ -295,6 +295,7 @@ def make_highlight(image_path):
 
 # ------------------------------------------------------------------- UI
 def ui_new_patient(name, age):
+    name = (name or "").strip()
     if not name:
         return gr.update(), "Name is required."
     pid = add_patient(name, age)

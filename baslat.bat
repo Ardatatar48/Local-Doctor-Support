@@ -1,4 +1,4 @@
 @echo off
-cd /d "C:\Users\ardaa\OneDrive\Desktop\Amr hoca"
+cd /d "%~dp0"
 python app_tk.py
 pause

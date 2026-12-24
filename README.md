@@ -43,7 +43,7 @@ python app_tk.py
 
 The first run downloads `Qwen/Qwen2.5-VL-3B-Instruct` from Hugging Face, which is several GB. A GPU is strongly recommended; on a CPU an analysis can be very slow. To use another size, change `MODEL_ID` at the top of the file.
 
-`baslat.bat` starts `app_tk.py`, but it contains the folder path of the original computer. Change its `cd` line to your own folder first.
+On Windows you can also double-click `baslat.bat`, which starts `app_tk.py` with the `python` on your PATH.
 
 ## Demo data
 
@@ -93,5 +93,5 @@ patients_english_sample.db   English demo database
 
 - The model has not been tested against real diagnoses. The percentages, the red area and the treatment suggestions are estimates.
 - There is no login, and the database is not encrypted.
-- Deleting a patient in `app_tk.py` leaves the highlighted image files in `mr_goruntuleri/`. `app.py` deletes them.
+- Deleting a patient also deletes the images the app created, but `app_tk.py` never deletes your original MRI files.
 - The PDF uses a basic font: the Turkish letters ş, ğ and ı are written as s, g and i.

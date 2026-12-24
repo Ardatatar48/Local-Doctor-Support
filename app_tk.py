@@ -59,6 +59,17 @@ def patient_list():
     return [f"{r[0]} - {r[1]} ({r[2]})" for r in rows]
 
 
+def remove_highlights(paths):
+    """Delete highlight images this app created. The user's original MRI files are never touched."""
+    for p in paths:
+        try:
+            if p and os.path.dirname(os.path.abspath(p)) == os.path.abspath(IMG_DIR) \
+                    and os.path.basename(p).startswith("hl_") and os.path.exists(p):
+                os.remove(p)
+        except OSError:
+            pass
+
+
 # --------------------------------------------------------------------- MODEL
 PROMPT = """You are a clinical decision-support assistant helping a doctor.
 You will receive an MRI image and the patient's medical report. Answer in English and use these headings:
@@ -178,20 +189,24 @@ class App(tk.Tk):
         ttk.Label(top, text="Age:").pack(side="left")
         self.age = ttk.Entry(top, width=5)
         self.age.pack(side="left", padx=4)
-        ttk.Button(top, text="Add patient", command=self.add_patient).pack(side="left", padx=4)
+        self.add_btn = ttk.Button(top, text="Add patient", command=self.add_patient)
+        self.add_btn.pack(side="left", padx=4)
         ttk.Button(top, text="History", command=self.show_history).pack(side="left", padx=4)
 
         top2 = ttk.Frame(self)
         top2.pack(fill="x", padx=8)
         ttk.Button(top2, text="Save PDF report", command=self.save_pdf).pack(side="left", padx=4)
-        ttk.Button(top2, text="Delete record...", command=self.delete_record).pack(side="left", padx=4)
-        ttk.Button(top2, text="Delete patient", command=self.delete_patient).pack(side="left", padx=4)
+        self.del_rec_btn = ttk.Button(top2, text="Delete record...", command=self.delete_record)
+        self.del_rec_btn.pack(side="left", padx=4)
+        self.del_pat_btn = ttk.Button(top2, text="Delete patient", command=self.delete_patient)
+        self.del_pat_btn.pack(side="left", padx=4)
 
         mid = ttk.Frame(self)
         mid.pack(fill="both", expand=True, padx=8)
         left = ttk.Frame(mid)
         left.pack(side="left", fill="y")
-        ttk.Button(left, text="Select MRI (PNG)", command=self.pick_image).pack(pady=4)
+        self.pick_btn = ttk.Button(left, text="Select MRI (PNG)", command=self.pick_image)
+        self.pick_btn.pack(pady=4)
         imgs = ttk.Frame(left)
         imgs.pack()
         f1 = ttk.Frame(imgs)
@@ -222,7 +237,13 @@ class App(tk.Tk):
         threading.Thread(target=self._load, daemon=True).start()
 
     def _load(self):
-        load_model()
+        try:
+            load_model()
+        except Exception as e:
+            msg = f"Model could not be loaded: {e}"
+            print(msg, flush=True)
+            self.after(0, lambda: self.status.config(text=msg))
+            return
         self.after(0, lambda: (self.btn.config(state="normal"),
                                self.status.config(text="Model ready.")))
 
@@ -300,8 +321,11 @@ class App(tk.Tk):
                 "Confirm", f"Delete '{self.combo.get()}' and ALL their records?\nThis cannot be undone."):
             return
         with db() as c:
+            highlights = [r[0] for r in c.execute(
+                "SELECT highlight_path FROM records WHERE patient_id=?", (pid,))]
             c.execute("DELETE FROM records WHERE patient_id=?", (pid,))
             c.execute("DELETE FROM patients WHERE id=?", (pid,))
+        remove_highlights(highlights)
         self.combo.config(values=patient_list())
         self.combo.set("")
         self.report.delete("1.0", "end")
@@ -316,13 +340,14 @@ class App(tk.Tk):
             return
         with db() as c:
             rows = c.execute(
-                "SELECT id, created, image_path FROM records WHERE patient_id=? ORDER BY id DESC",
+                "SELECT id, created, image_path, highlight_path FROM records WHERE patient_id=? ORDER BY id DESC",
                 (pid,)).fetchall()
         if not rows:
             return messagebox.showinfo("Info", "No records for this patient.")
         win = tk.Toplevel(self)
         win.title("Delete record")
         win.geometry("420x300")
+        win.grab_set()  # keep the patient selection fixed while this window is open
         ttk.Label(win, text="Select a record to delete:").pack(pady=6)
         lb = tk.Listbox(win, height=10)
         lb.pack(fill="both", expand=True, padx=8)
@@ -337,6 +362,7 @@ class App(tk.Tk):
                 return
             with db() as c:
                 c.execute("DELETE FROM records WHERE id=?", (rows[sel[0]][0],))
+            remove_highlights([rows[sel[0]][3]])
             win.destroy()
             self.fill_report()
 
@@ -353,6 +379,7 @@ class App(tk.Tk):
         vals = patient_list()
         self.combo.config(values=vals)
         self.combo.set(vals[0])
+        self.fill_report()  # clear the previous patient's report, MRI and analysis
 
     def pick_image(self):
         path = filedialog.askopenfilename(filetypes=[("Images", "*.png *.jpg *.jpeg")])
@@ -362,38 +389,47 @@ class App(tk.Tk):
         self._show(self.img_label, Image.open(path).convert("RGB"), "tk_img")
         self._show(self.hl_label, None, "tk_hl")
 
+    def _set_busy(self, busy):
+        """Lock patient and image controls so a result cannot end up under another patient."""
+        state = "disabled" if busy else "normal"
+        for w in (self.btn, self.add_btn, self.del_rec_btn, self.del_pat_btn, self.pick_btn):
+            w.config(state=state)
+        self.combo.config(state="disabled" if busy else "readonly")
+
     def run_analysis(self):
         if not self.combo.get():
             return messagebox.showwarning("Warning", "Select or add a patient first.")
-        self.btn.config(state="disabled")
+        self._set_busy(True)
         self.status.config(text="Analyzing...")
         report = self.report.get("1.0", "end").strip()
         pid = int(self.combo.get().split(" - ")[0])
-        threading.Thread(target=self._analyze, args=(pid, report), daemon=True).start()
+        threading.Thread(target=self._analyze, args=(pid, report, self.image_path), daemon=True).start()
 
-    def _analyze(self, pid, report):
+    def _analyze(self, pid, report, image_path):
         hl = None
+        status = "Done."
         try:
-            result = analyze(self.image_path, report)
-            if self.image_path:  # MRI selected: also mark the suspected area
+            result = analyze(image_path, report)
+            if image_path:  # MRI selected: also mark the suspected area
                 try:
-                    hl = make_highlight(self.image_path)
+                    hl = make_highlight(image_path)
                 except Exception as e:
                     print("Highlight failed:", e, flush=True)
             with db() as c:
                 c.execute("""INSERT INTO records(patient_id, image_path, report_text,
                              analysis, created, highlight_path) VALUES(?,?,?,?,?,?)""",
-                          (pid, self.image_path, report, result, now(), hl))
+                          (pid, image_path, report, result, now(), hl))
         except Exception as e:
             result = f"Error: {e}"
-        self.after(0, lambda: self._done(result, hl))
+            status = "Analysis failed."
+        self.after(0, lambda: self._done(result, hl, status))
 
-    def _done(self, result, hl=None):
+    def _done(self, result, hl=None, status="Done."):
+        self._set_busy(False)
         self._show(self.hl_label, Image.open(hl).convert("RGB") if hl else None, "tk_hl")
         self.output.delete("1.0", "end")
         self.output.insert("end", result)
-        self.btn.config(state="normal")
-        self.status.config(text="Done.")
+        self.status.config(text=status)
 
     def show_history(self):
         if not self.combo.get():
