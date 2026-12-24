@@ -5,9 +5,6 @@ A homework prototype for the AII452 course. It reads a patient report, and an MR
 > [!WARNING]
 > This is not a medical device. Its output is not a diagnosis, can be wrong, and must not be used for real patients.
 
-> [!IMPORTANT]
-> **The code in this repository does not start yet.** `app.py` and `app_tk.py` both import `highlight.py`, which has not been uploaded. Without it, Python stops with `ModuleNotFoundError: No module named 'highlight'`. The file must provide `GROUND_PROMPT`, `parse_boxes` and `draw_highlight`.
-
 ## What it does
 
 - Keeps patients and their records in a local SQLite database.
@@ -84,6 +81,7 @@ MRI -> Qwen2.5-VL -> box coordinates -> red highlight on a copy -+
 ```
 app.py                       Gradio version
 app_tk.py                    Tkinter version
+highlight.py                 reads the box coordinates and paints the area red
 pdf_report.py                PDF writer
 seed_db.py                   adds fictional patients
 baslat.bat                   Windows launcher for app_tk.py
